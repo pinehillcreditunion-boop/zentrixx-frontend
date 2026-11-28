@@ -46,9 +46,7 @@ let retrievedAdminStoredToken = () => {
   }
 }
 
-// Dashboard image uploads use the same direct-to-S3 ReactS3 flow as the
-// supplied JBank reference application. AWS configuration is read from
-// frontend environment variables (REACT_APP_AWS_*).
+
 export const uploadIdentityFile = (file, documentType) => async () => {
   const allowed = ["image/jpeg", "image/png", "image/webp"];
   const maxSize = 5 * 1024 * 1024;
