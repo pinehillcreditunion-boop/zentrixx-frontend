@@ -1,5 +1,5 @@
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   MODIFY_USER,
@@ -16,6 +16,10 @@ const MAX_FILE_SIZE = 5 * 1024 * 1024;
 
 function IdentityDocuments() {
   const dispatch = useDispatch();
+
+  // Refs allow the native file inputs to be cleared after a failed upload.
+  const identityInputRef = useRef(null);
+  const profileInputRef = useRef(null);
 
   const user = useSelector((state) => state.userAuth.user);
 
@@ -271,6 +275,22 @@ function IdentityDocuments() {
     });
   };
 
+  // Clear the selected file and native input after a failed upload.
+  // The preview effects above also clear their Data URLs when file state becomes null.
+  const resetSelectedImage = (type) => {
+    if (type === "identity") {
+      setIdentityFile(null);
+      if (identityInputRef.current) {
+        identityInputRef.current.value = "";
+      }
+    } else {
+      setProfileFile(null);
+      if (profileInputRef.current) {
+        profileInputRef.current.value = "";
+      }
+    }
+  };
+
   // Identity document upload - one image at a time
   const submitIdentity = async (event) => {
     event.preventDefault();
@@ -320,9 +340,10 @@ function IdentityDocuments() {
     } catch (error) {
       console.error("Identity image upload failed:", error);
 
+      // Do not leave a failed selection or preview on the form.
+      resetSelectedImage("identity");
       setIdentityError(
-        error?.message ||
-          "Identity image upload failed. Please try again."
+        `${error?.message || "Identity image upload failed."} Please select the image again and retry.`
       );
     } finally {
       setIdentityLoading(false);
@@ -379,9 +400,10 @@ function IdentityDocuments() {
     } catch (error) {
       console.error("Profile image upload failed:", error);
 
+      // Do not leave a failed selection or preview on the form.
+      resetSelectedImage("profile");
       setProfileError(
-        error?.message ||
-          "Profile image upload failed. Please try again."
+        `${error?.message || "Profile image upload failed."} Please select the image again and retry.`
       );
     } finally {
       setProfileLoading(false);
@@ -448,6 +470,7 @@ function IdentityDocuments() {
                 Choose ID photo
 
                 <input
+                  ref={identityInputRef}
                   type="file"
                   accept="image/png,image/jpeg"
                   onChange={(event) => handleFile(event, "identity")}
@@ -522,6 +545,7 @@ function IdentityDocuments() {
                 Choose profile photo
 
                 <input
+                  ref={profileInputRef}
                   type="file"
                   accept="image/png,image/jpeg"
                   onChange={(event) => handleFile(event, "profile")}
