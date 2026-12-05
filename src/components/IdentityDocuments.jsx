@@ -1,64 +1,164 @@
-import React, { useEffect, useMemo, useState } from "react";
+
+import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { MODIFY_USER, profilePhoto, registeration } from "../store/action/userAppStorage";
+import {
+  MODIFY_USER,
+  profilePhoto,
+  registeration,
+} from "../store/action/userAppStorage";
 import ReactS3 from "react-s3";
 import styles from "./IdentityDocuments.module.css";
 
 window.Buffer = window.Buffer || require("buffer").Buffer;
 
+const imageMimeType = /image\/(png|jpg|jpeg)/i;
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
-const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 function IdentityDocuments() {
   const dispatch = useDispatch();
+
   const user = useSelector((state) => state.userAuth.user);
 
+  // Selected image files
   const [identityFile, setIdentityFile] = useState(null);
   const [profileFile, setProfileFile] = useState(null);
+
+  // Image preview Data URLs
+  const [identityPhotoDataURL, setIdentityPhotoDataURL] = useState(null);
+  const [profilePhotoDataURL, setProfilePhotoDataURL] = useState(null);
+
+  // Upload loading states
   const [identityLoading, setIdentityLoading] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
   const [activeUpload, setActiveUpload] = useState("");
+
+  // Error and success messages
   const [identityError, setIdentityError] = useState("");
   const [profileError, setProfileError] = useState("");
   const [identitySuccess, setIdentitySuccess] = useState("");
   const [profileSuccess, setProfileSuccess] = useState("");
 
+  // Check uploaded documents
   const identityDone = Boolean(user?.passportUrl);
   const profileDone = Boolean(user?.profilePhotoUrl);
   const complete = identityDone && profileDone;
 
-  const identityPreview = useMemo(
-    () => identityFile ? URL.createObjectURL(identityFile) : "",
-    [identityFile]
-  );
-  const profilePreview = useMemo(
-    () => profileFile ? URL.createObjectURL(profileFile) : "",
-    [profileFile]
-  );
+  // Identity image preview using the original FileReader logic
+  useEffect(() => {
+    let fileReader;
+    let isCancel = false;
 
-  useEffect(() => () => {
-    if (identityPreview) URL.revokeObjectURL(identityPreview);
-  }, [identityPreview]);
+    if (identityFile) {
+      fileReader = new FileReader();
 
-  useEffect(() => () => {
-    if (profilePreview) URL.revokeObjectURL(profilePreview);
-  }, [profilePreview]);
+      fileReader.onload = (e) => {
+        const { result } = e.target;
 
+        if (result && !isCancel) {
+          setIdentityPhotoDataURL(result);
+        }
+      };
+
+      fileReader.onerror = () => {
+        if (!isCancel) {
+          setIdentityError(
+            "The selected identity image could not be read. Please select it again."
+          );
+        }
+      };
+
+      fileReader.readAsDataURL(identityFile);
+    } else {
+      setIdentityPhotoDataURL(null);
+    }
+
+    return () => {
+      isCancel = true;
+
+      if (fileReader && fileReader.readyState === 1) {
+        fileReader.abort();
+      }
+    };
+  }, [identityFile]);
+
+  // Profile image preview using the original FileReader logic
+  useEffect(() => {
+    let fileReader;
+    let isCancel = false;
+
+    if (profileFile) {
+      fileReader = new FileReader();
+
+      fileReader.onload = (e) => {
+        const { result } = e.target;
+
+        if (result && !isCancel) {
+          setProfilePhotoDataURL(result);
+        }
+      };
+
+      fileReader.onerror = () => {
+        if (!isCancel) {
+          setProfileError(
+            "The selected profile image could not be read. Please select it again."
+          );
+        }
+      };
+
+      fileReader.readAsDataURL(profileFile);
+    } else {
+      setProfilePhotoDataURL(null);
+    }
+
+    return () => {
+      isCancel = true;
+
+      if (fileReader && fileReader.readyState === 1) {
+        fileReader.abort();
+      }
+    };
+  }, [profileFile]);
+
+  // Validate image using the exact MIME-type pattern from the reference file
   const validateFile = (file) => {
-    if (!file) return "Choose an image to continue.";
-    if (!ACCEPTED_TYPES.includes(file.type)) return "Use a JPG, PNG or WEBP image.";
-    if (file.size > MAX_FILE_SIZE) return "Each image must be 5 MB or smaller.";
+    if (!file) {
+      return "Please select an image before uploading.";
+    }
+
+    if (!file.type.match(imageMimeType)) {
+      return "Image mime type is not valid. Please select a JPG, JPEG or PNG image.";
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      return "Image is too large. Please select an image of 5 MB or less.";
+    }
+
+    if (file.size === 0) {
+      return "The selected image is empty. Please choose another image.";
+    }
+
     return "";
   };
 
+  // Image selection logic
   const handleFile = (event, type) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+    const file = event.target.files[0];
+
+    if (!file) {
+      return;
+    }
 
     const validationError = validateFile(file);
+
     if (validationError) {
-      if (type === "identity") setIdentityError(validationError);
-      else setProfileError(validationError);
+      if (type === "identity") {
+        setIdentityError(validationError);
+        setIdentitySuccess("");
+      } else {
+        setProfileError(validationError);
+        setProfileSuccess("");
+      }
+
       event.target.value = "";
       return;
     }
@@ -74,8 +174,12 @@ function IdentityDocuments() {
     }
   };
 
-  // Upload exactly one selected image directly to S3.
-  const uploadToStorage = async (file) => {
+  // Direct image upload to Amazon S3 using the original ReactS3 pattern
+  const uploadToStorage = async (photo) => {
+    if (!photo) {
+      throw new Error("No image selected. Please choose an image first.");
+    }
+
     const config = {
       dirName: process.env.REACT_APP_AWS_DIR_NAME,
       bucketName: process.env.REACT_APP_AWS_BUCKET_NAME,
@@ -84,30 +188,98 @@ function IdentityDocuments() {
       secretAccessKey: process.env.REACT_APP_AWS_SECRET_ACCESS_KEY,
     };
 
-    const requiredConfig = ["bucketName", "region", "accessKeyId", "secretAccessKey"];
-    const missingConfig = requiredConfig.filter((key) => !config[key]);
-    if (missingConfig.length) {
-      throw new Error("S3 upload is not configured. Check the frontend AWS environment variables.");
+    if (
+      !config.bucketName ||
+      !config.region ||
+      !config.accessKeyId ||
+      !config.secretAccessKey
+    ) {
+      throw new Error(
+        "Amazon S3 configuration is incomplete. Please check your AWS environment variables."
+      );
     }
 
-    const response = await ReactS3.uploadFile(file, config);
-    if (response?.result?.status !== 204 || !response?.location) {
-      throw new Error("The image could not be uploaded to Amazon S3.");
+    let response;
+
+    try {
+      response = await ReactS3.uploadFile(photo, config);
+    } catch (error) {
+      console.error("S3 image upload error:", error);
+
+      if (!navigator.onLine) {
+        throw new Error(
+          "Your internet connection is offline. Please reconnect and try again."
+        );
+      }
+
+      const errorMessage = error?.message || "";
+
+      if (/network|failed to fetch|connection|timeout/i.test(errorMessage)) {
+        throw new Error(
+          "Network connection interrupted during image upload. Please check your internet connection and try again."
+        );
+      }
+
+      if (/accessdenied|access denied|unauthorized|forbidden/i.test(errorMessage)) {
+        throw new Error(
+          "Amazon S3 denied permission to upload this image. Please check your AWS bucket permissions."
+        );
+      }
+
+      if (/cors/i.test(errorMessage)) {
+        throw new Error(
+          "Amazon S3 blocked the upload because of a CORS error. Please check your S3 bucket CORS configuration."
+        );
+      }
+
+      throw new Error(
+        `Image upload to Amazon S3 failed: ${
+          errorMessage || "Unknown upload error. Please try again."
+        }`
+      );
     }
+
+    // Verify the S3 upload response, following the original reference pattern
+    if (response?.result?.status !== 204) {
+      throw new Error(
+        `Failed to upload image to S3. ${
+          response?.result?.status
+            ? `Amazon S3 returned status ${response.result.status}.`
+            : "No successful upload response was received."
+        }`
+      );
+    }
+
+    if (!response.location) {
+      throw new Error(
+        "Amazon S3 reported a successful upload but did not return the image URL."
+      );
+    }
+
     return response.location;
   };
 
+  // Update user in Redux and localStorage
   const updateStoredUser = (updatedUser) => {
     localStorage.setItem("user", JSON.stringify(updatedUser));
-    dispatch({ type: MODIFY_USER, payload: { user: updatedUser } });
+
+    dispatch({
+      type: MODIFY_USER,
+      payload: {
+        user: updatedUser,
+      },
+    });
   };
 
+  // Identity document upload - one image at a time
   const submitIdentity = async (event) => {
     event.preventDefault();
+
     setIdentityError("");
     setIdentitySuccess("");
 
     const validationError = validateFile(identityFile);
+
     if (validationError) {
       setIdentityError(validationError);
       return;
@@ -115,18 +287,23 @@ function IdentityDocuments() {
 
     setIdentityLoading(true);
     setActiveUpload("identity");
+
     try {
+      // Upload selected identity image to Amazon S3
       const passportUrl = await uploadToStorage(identityFile);
-      const result = await dispatch(registeration({
-        Nid: user?.nid,
-        country: user?.country,
-        state: user?.state,
-        address: user?.address,
-        passportUrl,
-      }));
+
+      // Original backend request preserved
+      const result = await dispatch(
+        registeration({
+          passportUrl,
+        })
+      );
 
       if (!result?.bool) {
-        throw new Error(result?.message || "Your identity document URL could not be saved.");
+        throw new Error(
+          result?.message ||
+            "Your identity image was uploaded to S3, but its URL could not be saved to your account."
+        );
       }
 
       updateStoredUser({
@@ -134,22 +311,34 @@ function IdentityDocuments() {
         passportUrl,
         infoVerified: true,
       });
+
       setIdentityFile(null);
-      setIdentitySuccess("Your identity document has been uploaded and saved.");
+
+      setIdentitySuccess(
+        "Your identity document has been uploaded successfully and saved to your account."
+      );
     } catch (error) {
-      setIdentityError(error.message || "Identity document upload failed. Please try again.");
+      console.error("Identity image upload failed:", error);
+
+      setIdentityError(
+        error?.message ||
+          "Identity image upload failed. Please try again."
+      );
     } finally {
       setIdentityLoading(false);
       setActiveUpload("");
     }
   };
 
+  // Profile image upload - one image at a time
   const submitProfile = async (event) => {
     event.preventDefault();
+
     setProfileError("");
     setProfileSuccess("");
 
     const validationError = validateFile(profileFile);
+
     if (validationError) {
       setProfileError(validationError);
       return;
@@ -157,12 +346,23 @@ function IdentityDocuments() {
 
     setProfileLoading(true);
     setActiveUpload("profile");
+
     try {
+      // Upload selected profile image to Amazon S3
       const profilePhotoUrl = await uploadToStorage(profileFile);
-      const result = await dispatch(profilePhoto({ profilePhotoUrl }));
+
+      // Original backend request preserved
+      const result = await dispatch(
+        profilePhoto({
+          profilePhotoUrl,
+        })
+      );
 
       if (!result?.bool) {
-        throw new Error(result?.message || "Your profile photo URL could not be saved.");
+        throw new Error(
+          result?.message ||
+            "Your profile image was uploaded to S3, but its URL could not be saved to your account."
+        );
       }
 
       updateStoredUser({
@@ -170,10 +370,19 @@ function IdentityDocuments() {
         profilePhotoUrl,
         photoVerified: true,
       });
+
       setProfileFile(null);
-      setProfileSuccess("Your profile photo has been uploaded and saved.");
+
+      setProfileSuccess(
+        "Your profile photo has been uploaded successfully and saved to your account."
+      );
     } catch (error) {
-      setProfileError(error.message || "Profile photo upload failed. Please try again.");
+      console.error("Profile image upload failed:", error);
+
+      setProfileError(
+        error?.message ||
+          "Profile image upload failed. Please try again."
+      );
     } finally {
       setProfileLoading(false);
       setActiveUpload("");
@@ -188,94 +397,164 @@ function IdentityDocuments() {
         <div>
           <span className={styles.eyebrow}>ACCOUNT SETUP</span>
           <h3>Complete your identity profile</h3>
-          <p>Upload each photo separately. Each submission is sent to Amazon S3 and saved to your account independently.</p>
+          <p>
+            Upload each photo separately. Each submission is sent to Amazon
+            S3 and saved to your account independently.
+          </p>
         </div>
+
         <div className={styles.status}>
           <span /> Documents pending
         </div>
       </div>
 
       <div className={styles.uploadGrid}>
+        {/* Identity document */}
         <form className={styles.uploadTile} onSubmit={submitIdentity}>
           <div className={styles.tileTop}>
             <span className={styles.tileIcon}>▤</span>
+
             <span className={identityDone ? styles.done : styles.pending}>
               {identityDone ? "Uploaded" : "Required"}
             </span>
           </div>
+
           <h4>Government-issued ID</h4>
-          <p>Upload a clear photo of your passport, national ID or driver's licence.</p>
+
+          <p>
+            Upload a clear photo of your passport, national ID or driver's
+            licence.
+          </p>
+
           <div className={styles.preview}>
-            {identityPreview ? (
-              <img src={identityPreview} alt="Selected identity document preview" />
+            {identityPhotoDataURL ? (
+              <img
+                src={identityPhotoDataURL}
+                alt="Selected identity document preview"
+              />
             ) : identityDone ? (
-              <img src={user.passportUrl} alt="Uploaded identity document" />
+              <img
+                src={user.passportUrl}
+                alt="Uploaded identity document"
+              />
             ) : (
               <span className={styles.placeholder}>ID PHOTO</span>
             )}
           </div>
+
           {!identityDone && (
             <>
               <label className={styles.fileButton}>
                 Choose ID photo
+
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept="image/png,image/jpeg"
                   onChange={(event) => handleFile(event, "identity")}
                   disabled={Boolean(activeUpload)}
                 />
               </label>
+
               <div className={styles.footer}>
-                <p>JPG, PNG or WEBP · Maximum 5 MB</p>
-                <button type="submit" disabled={Boolean(activeUpload) || !identityFile}>
-                  {identityLoading ? "Uploading ID..." : "Upload ID photo"}
+                <p>JPG, JPEG or PNG · Maximum 5 MB</p>
+
+                <button
+                  type="submit"
+                  disabled={Boolean(activeUpload) || !identityFile}
+                >
+                  {identityLoading
+                    ? "Uploading ID..."
+                    : "Upload ID photo"}
                 </button>
               </div>
             </>
           )}
-          {identityError && <div className={styles.error} role="alert">{identityError}</div>}
-          {identitySuccess && <div className={styles.success} role="status">{identitySuccess}</div>}
+
+          {identityError && (
+            <div className={styles.error} role="alert">
+              {identityError}
+            </div>
+          )}
+
+          {identitySuccess && (
+            <div className={styles.success} role="status">
+              {identitySuccess}
+            </div>
+          )}
         </form>
 
+        {/* Profile photo */}
         <form className={styles.uploadTile} onSubmit={submitProfile}>
           <div className={styles.tileTop}>
             <span className={styles.tileIcon}>◉</span>
+
             <span className={profileDone ? styles.done : styles.pending}>
               {profileDone ? "Uploaded" : "Required"}
             </span>
           </div>
+
           <h4>Profile photo</h4>
-          <p>Choose a recent, clear photo of yourself. Your face should be easy to see.</p>
+
+          <p>
+            Choose a recent, clear photo of yourself. Your face should be
+            easy to see.
+          </p>
+
           <div className={`${styles.preview} ${styles.profilePreview}`}>
-            {profilePreview ? (
-              <img src={profilePreview} alt="Selected profile photo preview" />
+            {profilePhotoDataURL ? (
+              <img
+                src={profilePhotoDataURL}
+                alt="Selected profile photo preview"
+              />
             ) : profileDone ? (
-              <img src={user.profilePhotoUrl} alt="Uploaded profile photo" />
+              <img
+                src={user.profilePhotoUrl}
+                alt="Uploaded profile photo"
+              />
             ) : (
               <span className={styles.placeholder}>YOUR PHOTO</span>
             )}
           </div>
+
           {!profileDone && (
             <>
               <label className={styles.fileButton}>
                 Choose profile photo
+
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept="image/png,image/jpeg"
                   onChange={(event) => handleFile(event, "profile")}
                   disabled={Boolean(activeUpload)}
                 />
               </label>
+
               <div className={styles.footer}>
-                <p>JPG, PNG or WEBP · Maximum 5 MB</p>
-                <button type="submit" disabled={Boolean(activeUpload) || !profileFile}>
-                  {profileLoading ? "Uploading photo..." : "Upload profile photo"}
+                <p>JPG, JPEG or PNG · Maximum 5 MB</p>
+
+                <button
+                  type="submit"
+                  disabled={Boolean(activeUpload) || !profileFile}
+                >
+                  {profileLoading
+                    ? "Uploading photo..."
+                    : "Upload profile photo"}
                 </button>
               </div>
             </>
           )}
-          {profileError && <div className={styles.error} role="alert">{profileError}</div>}
-          {profileSuccess && <div className={styles.success} role="status">{profileSuccess}</div>}
+
+          {profileError && (
+            <div className={styles.error} role="alert">
+              {profileError}
+            </div>
+          )}
+
+          {profileSuccess && (
+            <div className={styles.success} role="status">
+              {profileSuccess}
+            </div>
+          )}
         </form>
       </div>
     </section>
@@ -283,3 +562,4 @@ function IdentityDocuments() {
 }
 
 export default IdentityDocuments;
+
